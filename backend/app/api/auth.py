@@ -87,6 +87,9 @@ _URLS = {
     "login": "https://account.premierleague.com/davinci/connections/{}/capabilities/customHTMLTemplate",
     "resume": "https://account.premierleague.com/as/resume",
     "token": "https://account.premierleague.com/as/token",
+    # RFC 7009, from /as/.well-known/openid-configuration; FPL's client is
+    # public, so client_id alone authenticates (without it: 401 invalid_client)
+    "revoke": "https://account.premierleague.com/as/revoke",
 }
 
 
@@ -249,6 +252,22 @@ async def _pkce_refresh(refresh_token: str) -> tuple[str, str]:
         return tokens["access_token"], tokens["refresh_token"]
 
 
+async def _pkce_revoke(refresh_token: str) -> None:
+    """End the session at FPL, so a refresh token copied before sign-out stops
+    working instead of living out its lifetime. FPL answers 200 for unknown
+    tokens too (per the RFC), so a non-2xx means the call itself failed."""
+    async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": _UA}) as client:
+        r = await client.post(
+            _URLS["revoke"],
+            data={
+                "token": refresh_token,
+                "token_type_hint": "refresh_token",
+                "client_id": _CLIENT_ID,
+            },
+        )
+        r.raise_for_status()
+
+
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)
@@ -309,6 +328,17 @@ async def refresh(request: Request, response: Response):
 @router.post("/logout")
 @limiter.limit("20/minute")
 async def logout(request: Request, response: Response):
-    _log_auth(request, "logout", "success")
+    # Signing out always succeeds here — the cookie is cleared even if FPL
+    # can't be reached; only the FPL-side revoke is best-effort.
+    refresh_token = request.cookies.get(_COOKIE_NAME)
+    reason = ""
+    if refresh_token:
+        try:
+            await _pkce_revoke(refresh_token)
+        except httpx.HTTPStatusError as exc:
+            reason = f"revoke_{exc.response.status_code}"
+        except Exception as exc:
+            reason = f"revoke_{_failure_reason(exc)}"
+    _log_auth(request, "logout", "success", reason)
     _clear_refresh_cookie(response)
     return {"ok": True}
