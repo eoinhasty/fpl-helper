@@ -46,16 +46,20 @@ router = APIRouter(prefix="/api", dependencies=[Depends(verify_api_key)])
 
 
 def set_cache_headers(
-    resp: Response, status: str, age: float, ttl: int, *, private: bool = False
+    resp: Response, status: str, age: float, ttl: int, *, per_token: bool = False
 ):
-    """`private` for anything built from the caller's FPL token: with `public`
-    plus stale-while-revalidate, a shared cache in front of us (a future
-    Cloudflare cache rule, a corporate proxy) may serve one manager's
-    pre-deadline team to the next caller of the same URL."""
+    """`per_token` for any response that depends on the caller's FPL token.
+    `private`: with `public` plus stale-while-revalidate, a shared cache in
+    front of us (a future Cloudflare cache rule, a corporate proxy) may serve
+    one manager's pre-deadline team to the next caller of the same URL.
+    `Vary`: without it the browser answers the refetch made after a token
+    refresh — same URL, new token — from its cached "token expired" copy."""
     resp.headers["x-cache-status"] = status
     resp.headers["x-cache-age"] = f"{age:.1f}"
-    scope = "private" if private else "public"
+    scope = "private" if per_token else "public"
     resp.headers["cache-control"] = f"{scope}, max-age=0, stale-while-revalidate={ttl}"
+    if per_token:
+        resp.headers["vary"] = "X-Fpl-Token"
 
 
 _CACHE_STATUS_SEVERITY = {"hit": 0, "bypass-refresh": 1, "miss": 2, "stale-serve": 3}
@@ -373,7 +377,9 @@ async def live(
     combined_status, combined_age = combine_cache(
         (mt_status, mt_age), (ev_status, ev_age), (lfx_status, lfx_age)
     )
-    set_cache_headers(response, combined_status, combined_age, TTL_MYTEAM, private=True)
+    set_cache_headers(
+        response, combined_status, combined_age, TTL_MYTEAM, per_token=True
+    )
     return {
         "entry_id": entry_id,
         "entry_name": entry_name,
@@ -634,7 +640,12 @@ async def transfer_suggestions(
     )
     combined_status, combined_age = combine_cache(*readings)
     set_cache_headers(
-        response, combined_status, combined_age, ttl, private=token is not None
+        response,
+        combined_status,
+        combined_age,
+        ttl,
+        # Accepted or rejected, the answer depends on the token sent
+        per_token="x-fpl-token" in request.headers,
     )
     return data
 
@@ -675,7 +686,12 @@ async def transfer_plan(
     )
     combined_status, combined_age = combine_cache(*readings)
     set_cache_headers(
-        response, combined_status, combined_age, ttl, private=token is not None
+        response,
+        combined_status,
+        combined_age,
+        ttl,
+        # Accepted or rejected, the answer depends on the token sent
+        per_token="x-fpl-token" in request.headers,
     )
     return data
 
