@@ -121,7 +121,10 @@ def combine_cache(*readings: tuple[str, float]) -> tuple[str, float]:
 
 @health_router.get("/health")
 async def health():
-    return {"ok": True}
+    # Render sets RENDER_GIT_COMMIT per deploy, so this shows which commit is
+    # live (the repo is public; locally it's null)
+    commit = os.environ.get("RENDER_GIT_COMMIT")
+    return {"ok": True, "commit": commit[:7] if commit else None}
 
 
 @router.get("/squad/{entry_id}")
