@@ -16,7 +16,8 @@ export default function PrivacyPage() {
             <li>
               <span className="font-medium text-foreground">FPL session tokens</span> — the access token is stored in
               your browser's localStorage; the refresh token is stored in an HttpOnly cookie scoped to the
-              authentication endpoint. Both expire automatically.
+              authentication endpoint. Both expire automatically, and disconnecting your account in Settings also ends
+              the session at Fantasy Premier League.
             </li>
             <li>
               <span className="font-medium text-foreground">FPL Entry ID</span> — stored in your browser's localStorage.
