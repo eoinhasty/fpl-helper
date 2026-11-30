@@ -18,6 +18,7 @@ export default function RightPanel({
   error,
   isHistorical,
   lockedGw,
+  gw,
 }: {
   entry?: number | "";
   players?: Player[] | null;
@@ -26,6 +27,8 @@ export default function RightPanel({
   isHistorical?: boolean;
   /** Set while the shown GW is past its deadline but unfinished */
   lockedGw?: number;
+  /** The GW the dashboard is showing; the fixtures card follows it */
+  gw?: number;
 }) {
   const [tab, setTab] = React.useState<Tab>("squad");
 
@@ -58,7 +61,7 @@ export default function RightPanel({
           </>
         ) : (
           <>
-            <NextMatchCard players={players} />
+            <NextMatchCard players={players} gw={gw} live={gw != null && gw === lockedGw} />
             <StandingsCard />
             <FootballFixturesCard />
           </>

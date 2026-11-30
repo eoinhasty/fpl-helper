@@ -9,6 +9,7 @@ from app.services.service import (
     FPLService,
     TTL_FIXTURES,
     TTL_PICKS,
+    SWR_PICKS,
     TTL_MYTEAM,
     SWR_MYTEAM,
     TTL_ENTRY,
@@ -545,12 +546,25 @@ async def league_live(request: Request, response: Response, league_id: int):
 
 @router.get("/pl/next-match")
 @limiter.limit("30/minute")
-async def pl_next_match(request: Request, response: Response):
+async def pl_next_match(
+    request: Request,
+    response: Response,
+    gw: Optional[int] = Query(None, ge=1, le=38),
+):
+    """A GW's fixtures with scores — the upcoming GW by default, or `gw`
+    (the GW the dashboard is showing, so past GWs show their results)."""
     svc: FPLService = request.app.state.svc
-    key = "pl:nextmatch"
+    key = f"pl:nextmatch:{gw or 'upcoming'}"
+    # A GW in progress has moving scores, so it gets the live cadence
+    boot, _, _ = await svc.bootstrap()
+    current, _ = gameweeks.current_and_next(boot["events"])
+    upcoming = gameweeks.upcoming_event(boot["events"])
+    target = gw if gw is not None else (upcoming or {}).get("id")
+    live = bool(current and not current.get("finished") and target == current["id"])
+    ttl, swr = (TTL_PICKS, SWR_PICKS) if live else (TTL_NEXTMATCH, SWR_NEXTMATCH)
 
     async def _fetch():
-        first, fixtures, gw = await svc.next_match_and_gw()
+        first, fixtures, gw_, _ = await svc.gw_fixtures(gw)
         boot, _, _ = await svc.bootstrap()
         teams = {t["id"]: t for t in boot["teams"]}
 
@@ -577,16 +591,22 @@ async def pl_next_match(request: Request, response: Response):
                 "home_difficulty": fx.get("team_h_difficulty"),
                 "away_difficulty": fx.get("team_a_difficulty"),
                 "kickoff": fx.get("kickoff_time"),
+                "home_score": fx.get("team_h_score"),
+                "away_score": fx.get("team_a_score"),
+                "started": bool(fx.get("started")),
+                "finished": bool(fx.get("finished") or fx.get("finished_provisional")),
             }
 
         shaped = [s for s in (shape(fx) for fx in fixtures) if s is not None]
 
-        return {"gw": gw, "first": shape(first), "fixtures": shaped}
+        return {
+            "gw": gw_,
+            "first": shape(first),
+            "fixtures": shaped,
+        }
 
-    data, status, age = await svc.cache.get_or_set(
-        key, _fetch, TTL_NEXTMATCH, SWR_NEXTMATCH
-    )
-    set_cache_headers(response, status, age, TTL_NEXTMATCH)
+    data, status, age = await svc.cache.get_or_set(key, _fetch, ttl, swr)
+    set_cache_headers(response, status, age, ttl)
     return data
 
 

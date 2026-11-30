@@ -669,21 +669,30 @@ class FPLService:
         fetch = lambda: self._get_json(f"/entry/{entry_id}/transfers/")
         return await self.cache.get_or_set(key, fetch, TTL_ENTRY_HIST, SWR_ENTRY_HIST)
 
-    async def next_match_and_gw(self) -> tuple[dict, list[dict], int]:
-        # pick next event (else current), then earliest kickoff fixture
+    async def gw_fixtures(
+        self, gw: Optional[int] = None
+    ) -> tuple[dict, list[dict], int, bool]:
+        """A GW's fixtures by kickoff (the upcoming GW when `gw` is None), its
+        first fixture, and whether it's in progress (scores still moving)."""
         boot, _, _ = await self.bootstrap()
         events = boot["events"]
-        ev = upcoming_event(events)
+        if gw is None:
+            ev = upcoming_event(events)
+        else:
+            ev = next((e for e in events if e["id"] == gw), None)
         if ev is None:
-            raise HTTPException(
-                status_code=404, detail="No current or next gameweek found."
-            )
+            raise HTTPException(status_code=404, detail="No such gameweek.")
         gw = ev["id"]
-        fixtures, _, _ = await self.fixtures(gw)
+        in_progress = bool(ev.get("is_current")) and not ev.get("finished")
+        if in_progress:
+            # event_fixtures is on the live cadence; fixtures() caches for a day
+            fixtures, _, _ = await self.event_fixtures(gw)
+        else:
+            fixtures, _, _ = await self.fixtures(gw)
         fixtures = [f for f in fixtures if f.get("kickoff_time")]
         fixtures.sort(key=lambda f: f["kickoff_time"])
         first = fixtures[0] if fixtures else {}
-        return first, fixtures, gw
+        return first, fixtures, gw, in_progress
 
     async def hot_news(self, days: int, limit: int) -> list[dict]:
         boot, _, _ = await self.bootstrap()
