@@ -1,4 +1,10 @@
 import React, { useState } from "react";
+import {
+  ArrowRightStartOnRectangleIcon,
+  CodeBracketIcon,
+  LockClosedIcon,
+  ShieldCheckIcon,
+} from "@heroicons/react/20/solid";
 import Card from "../ui/Card";
 import { ApiError, fplLogin, isAuthenticated } from "../../lib/api";
 
@@ -62,82 +68,125 @@ export default function LiveAuthGate({ children, onAuthenticated }: Props) {
   }
 
   return (
-    <div className="flex items-start justify-center px-4 pt-16">
-      <Card className="w-full max-w-sm p-6">
-        <div className="mb-5 text-center">
-          <div className="mb-1 text-2xl font-bold tracking-tight">Live Points</div>
-          <p className="text-sm leading-snug text-muted-foreground">
-            Connect your FPL account to see live scores and your actual team.
-          </p>
+    <div className="flex items-start justify-center px-4 pt-10 lg:pt-16">
+      <Card className="w-full max-w-md overflow-hidden">
+        <div className="p-6 pb-5">
+          <div className="mb-5 flex items-start gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-content-center rounded-xl bg-primary/10 text-primary-strong">
+              <LockClosedIcon className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-lg leading-tight font-semibold text-foreground">Sign in with your FPL account</h2>
+              <p className="mt-1 text-sm leading-snug text-muted-foreground">
+                Live shows your actual team with points as they happen. Squad view works without signing in.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={onSubmit} className="flex flex-col gap-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="fpl-email">
+                FPL email
+              </label>
+              <input
+                id="fpl-email"
+                className="input py-2"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                disabled={loading}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground" htmlFor="fpl-password">
+                FPL password
+              </label>
+              <input
+                id="fpl-password"
+                className="input py-2"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                disabled={loading}
+              />
+            </div>
+
+            {!consented && (
+              <label className="flex cursor-pointer items-start gap-2 text-sm text-foreground select-none">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 rounded border-border"
+                  checked={consented}
+                  onChange={(e) => onConsent(e.target.checked)}
+                />
+                <span>I understand how my sign-in is handled (below)</span>
+              </label>
+            )}
+
+            {error && <p className="text-sm text-destructive">{error}</p>}
+
+            <button
+              className="btn btn-primary mt-1 w-full cursor-pointer py-2"
+              type="submit"
+              disabled={loading || !consented}
+            >
+              {loading ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
         </div>
 
-        {!consented && (
-          <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
-            <p className="mb-1 font-medium text-foreground">How this works</p>
-            <p>
-              Your email and password are sent over HTTPS to the FPL Helper server, which authenticates with Fantasy
-              Premier League on your behalf. Your credentials are never stored — only the resulting session token is
-              kept in your browser.{" "}
-              <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                Privacy policy
+        {/* Always shown, not just before consent: a third-party site asking
+            for a real password should explain itself every time */}
+        <div className="border-t border-border bg-muted/40 px-6 py-4">
+          <p className="mb-2 text-xs font-medium text-foreground">How your sign-in is handled</p>
+          <ul className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+            <TrustPoint Icon={ShieldCheckIcon}>
+              Your email and password go over HTTPS to this site's server, which signs in to Fantasy Premier League for
+              you. They're used once and never stored or logged.
+            </TrustPoint>
+            <TrustPoint Icon={ArrowRightStartOnRectangleIcon}>
+              Only the session FPL returns is kept, in this browser. Disconnect in Settings at any time — that ends the
+              session at FPL too.
+            </TrustPoint>
+            <TrustPoint Icon={CodeBracketIcon}>
+              The sign-in code is open source:{" "}
+              <a
+                href="https://github.com/eoinhasty/fpl-helper/blob/main/backend/app/api/auth.py"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded underline hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                read it on GitHub
               </a>
-            </p>
-            <label className="mt-3 flex cursor-pointer items-center gap-2 select-none">
-              <input
-                type="checkbox"
-                className="rounded border-border"
-                checked={consented}
-                onChange={(e) => onConsent(e.target.checked)}
-              />
-              <span>I understand</span>
-            </label>
-          </div>
-        )}
-
-        <form onSubmit={onSubmit} className="flex flex-col gap-3">
-          <div>
-            <label className="mb-1 block text-sm font-medium" htmlFor="fpl-email">
-              FPL Email
-            </label>
-            <input
-              id="fpl-email"
-              className="input py-2"
-              type="email"
-              autoComplete="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              disabled={loading}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium" htmlFor="fpl-password">
-              Password
-            </label>
-            <input
-              id="fpl-password"
-              className="input py-2"
-              type="password"
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              disabled={loading}
-            />
-          </div>
-
-          {error && <p className="text-sm text-destructive">{error}</p>}
-
-          <button className="btn btn-primary mt-1 w-full py-2" type="submit" disabled={loading || !consented}>
-            {loading ? "Connecting…" : "Connect FPL Account"}
-          </button>
-
-          {!consented && <p className="text-center text-xs text-muted-foreground">Check the box above to continue.</p>}
-        </form>
+              . More in the{" "}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded underline hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                privacy policy
+              </a>
+              .
+            </TrustPoint>
+          </ul>
+        </div>
       </Card>
     </div>
+  );
+}
+
+function TrustPoint({ Icon, children }: { Icon: typeof LockClosedIcon; children: React.ReactNode }) {
+  return (
+    <li className="flex items-start gap-2">
+      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span>{children}</span>
+    </li>
   );
 }

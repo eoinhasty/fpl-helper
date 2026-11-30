@@ -1,6 +1,7 @@
 import DataCard from "../ui/DataCard";
 import { Skeleton } from "../ui/Skeleton";
 import type { Player } from "../../lib/types";
+import { CheckCircleIcon, ExclamationTriangleIcon } from "@heroicons/react/16/solid";
 import PlayerOpen from "../squad/PlayerOpen";
 import { TONE_CLASS, startProbTone, statusTone, statusToText } from "../../lib/utils";
 
@@ -36,10 +37,16 @@ export default function HealthCard({
     )
     .sort((a, b) => (a.start_probability ?? 1) - (b.start_probability ?? 1));
   const shown = atRisk.slice(0, 4);
+  // A doubt in the XI is worth acting on before the deadline; one on the
+  // bench mostly isn't, and an all-clear needs no space at all
+  const xiAtRisk = atRisk.filter((p) => (p.slot ?? 1) <= 11).length;
+  const loaded = !unavailable && !!players && players.length > 0;
+  const tone = !loaded ? undefined : atRisk.length === 0 ? "quiet" : xiAtRisk > 0 ? "attention" : "default";
 
   return (
     <DataCard
       title="Team Health"
+      tone={tone}
       loading={!unavailable && loading && !players}
       loadingContent={
         <div className="mt-1 space-y-2">
@@ -53,10 +60,26 @@ export default function HealthCard({
       empty={!!unavailable || !players || players.length === 0}
       emptyMessage={unavailable ?? "Team health appears once your squad is loaded."}
     >
-      <div className="mb-3 text-sm text-foreground">
-        <span className="font-semibold">{atRisk.length}</span>
-        <span className="text-muted-foreground"> at risk • flagged or under 70% to start</span>
-      </div>
+      {atRisk.length === 0 ? (
+        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <CheckCircleIcon className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+          No one flagged or under 70% to start
+        </div>
+      ) : (
+        <div className="mb-3 flex items-start gap-1.5 text-sm text-foreground">
+          {xiAtRisk > 0 && (
+            <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          )}
+          <span>
+            <span className="font-semibold">{atRisk.length}</span>
+            <span className="text-muted-foreground">
+              {" "}
+              at risk{xiAtRisk > 0 && xiAtRisk < atRisk.length ? ` (${xiAtRisk} in your XI)` : ""} • flagged or under
+              70% to start
+            </span>
+          </span>
+        </div>
+      )}
       {shown.length > 0 && (
         <ul className="space-y-1">
           {shown.map((p) => (

@@ -1,5 +1,6 @@
 import * as React from "react";
 import AppShell from "../components/layout/AppShell";
+import PageHeader from "../components/layout/PageHeader";
 import DataCard from "../components/ui/DataCard";
 import FdrGrid, { type TickerView } from "../components/fixtures/FdrGrid";
 import { Segmented } from "../components/controls/Segmented";
@@ -24,10 +25,11 @@ export default function FixturesPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1400 }}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <h1 className="text-lg font-semibold text-foreground">Fixture ticker</h1>
-          <div className="flex flex-wrap items-center gap-2">
+      <PageHeader
+        title="Fixture ticker"
+        description="Every club's upcoming opponents, rated for how hard each match is."
+        actions={
+          <>
             {hasModel && (
               <Segmented<TickerView>
                 value={view}
@@ -49,8 +51,10 @@ export default function FixturesPage() {
                 { label: "12 GW", value: "12" },
               ]}
             />
-          </div>
-        </div>
+          </>
+        }
+      />
+      <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1400 }}>
         <DataCard title={TITLES[shownView]} loading={loading} error={error} empty={!data}>
           {data && <FdrGrid data={data} view={shownView} />}
         </DataCard>
