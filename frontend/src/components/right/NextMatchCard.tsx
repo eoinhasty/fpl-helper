@@ -13,8 +13,12 @@ type Fx = {
   home_difficulty: number | null;
   away_difficulty: number | null;
   kickoff: string | null;
+  home_score: number | null;
+  away_score: number | null;
+  started: boolean;
+  finished: boolean;
 };
-type Payload = { gw: number; first: Fx | null; fixtures: Fx[] };
+type Payload = { gw: number; fixtures: Fx[] };
 
 /** Rows shown before "Show all" — about one evening's worth */
 const COLLAPSED_ROWS = 4;
@@ -27,6 +31,25 @@ function dayLabel(kickoff: string | null): string {
 function timeLabel(kickoff: string | null): string {
   if (!kickoff) return "TBC";
   return new Date(kickoff).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Kickoff time before a match, score (with FT/Live under it) once it's started */
+function Middle({ f }: { f: Fx }) {
+  if (!f.started || f.home_score == null || f.away_score == null) {
+    return <span className="text-center text-xs text-muted-foreground tabular-nums">{timeLabel(f.kickoff)}</span>;
+  }
+  return (
+    <span className="flex flex-col items-center leading-tight">
+      <span className="font-semibold text-foreground tabular-nums">
+        {f.home_score}–{f.away_score}
+      </span>
+      <span
+        className={`text-[10px] font-medium tracking-wide uppercase ${f.finished ? "text-muted-foreground" : "text-success"}`}
+      >
+        {f.finished ? "FT" : "Live"}
+      </span>
+    </span>
+  );
 }
 
 function Team({ name, badge, side }: { name: string; badge: string | null; side: "home" | "away" }) {
@@ -50,7 +73,7 @@ function Row({ f, mine }: { f: Fx; mine: string[] }) {
       }`}
     >
       <Team name={f.home} badge={f.home_badge} side="home" />
-      <span className="text-center text-xs text-muted-foreground tabular-nums">{timeLabel(f.kickoff)}</span>
+      <Middle f={f} />
       <Team name={f.away} badge={f.away_badge} side="away" />
       {mine.length > 0 ? (
         <span
@@ -67,8 +90,24 @@ function Row({ f, mine }: { f: Fx; mine: string[] }) {
   );
 }
 
-export default function NextMatchCard({ players }: { players?: Player[] | null }) {
-  const { data, loading, error } = useFetch<Payload>("/api/pl/next-match");
+/**
+ * The fixtures of the GW the dashboard is showing (`gw`) — results for a past
+ * GW, live scores for one in progress, kickoffs for the next. Without a `gw`
+ * (no squad loaded) it shows the upcoming GW.
+ */
+export default function NextMatchCard({
+  players,
+  gw,
+  live,
+}: {
+  players?: Player[] | null;
+  gw?: number;
+  /** The GW is past its deadline and unfinished — poll for scores */
+  live?: boolean;
+}) {
+  const { data, loading, error } = useFetch<Payload>(gw ? `/api/pl/next-match?gw=${gw}` : "/api/pl/next-match", {
+    refreshMs: live ? 60_000 : undefined,
+  });
   const [open, setOpen] = React.useState(false);
 
   const byTeam = React.useMemo(() => {
@@ -93,7 +132,13 @@ export default function NextMatchCard({ players }: { players?: Player[] | null }
 
   return (
     <DataCard
-      title={data ? `GW${data.gw} fixtures` : "Fixtures"}
+      title={
+        !data
+          ? "Fixtures"
+          : fixtures.length && fixtures.every((f) => f.finished)
+            ? `GW${data.gw} results`
+            : `GW${data.gw} fixtures`
+      }
       loading={loading}
       error={error}
       empty={!fixtures.length}

@@ -190,6 +190,7 @@ export default function SquadDashboard() {
       error={error === "AUTH_EXPIRED" ? null : error}
       isHistorical={isHistorical}
       lockedGw={lockedGw}
+      gw={data?.fixture_gw ?? data?.used_gw}
     />
   );
 
