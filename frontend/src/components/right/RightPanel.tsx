@@ -58,7 +58,7 @@ export default function RightPanel({
           </>
         ) : (
           <>
-            <NextMatchCard />
+            <NextMatchCard players={players} />
             <StandingsCard />
             <FootballFixturesCard />
           </>
