@@ -43,6 +43,7 @@ async def build_transfer_plan(
     exclude: Iterable[int] = (),
     bench_boost: Union[int, str, None] = None,
     triple_captain: Union[int, str, None] = None,
+    free_hit: Optional[int] = None,
 ) -> Tuple[dict, List[Tuple[str, float]], int]:
     """The multi-GW transfer planner's model for this entry (planner.py),
     as LP text for the browser to solve, plus what it needs to show the
@@ -58,9 +59,13 @@ async def build_transfer_plan(
     squad players held for the whole horizon; exclude, players never
     bought; bench_boost and triple_captain, a GW to play the chip in or
     "best" for the solver to pick its week (at most once per open
-    window; a Triple Captain only in a double GW, see chip_play). A Bench Boost or Triple Captain already active for the next
-    GW is planned there regardless. What was applied is echoed back as
-    "options"."""
+    window; a Triple Captain only in a double GW, see chip_play); free_hit,
+    a GW to play it in (no "best": its value is mostly in blank GWs, often
+    beyond the horizon). A chip already active for the next GW is planned
+    there regardless — an active Free Hit around the 15 already picked, the
+    squad it reverts to rebuilt from the public picks. One chip per GW:
+    wildcard, then Free Hit, Bench Boost and Triple Captain keep a week
+    they share. What was applied is echoed back as "options"."""
     boot, boot_status, boot_age = await svc.bootstrap()
     events = boot["events"]
     current, nxt = current_and_next(events)
@@ -89,22 +94,14 @@ async def build_transfer_plan(
     unlimited = False
     # The chip played for the next deadline, known only from my_team
     active_chip: Optional[str] = None
+    # The 15 picked for an active Free Hit
+    free_hit_squad: List[int] = []
     reading: Optional[Tuple[str, float]] = None
     if token:
         try:
             my_team_data, mt_status, mt_age = await svc.my_team(entry_id, token=token)
-            picks_list = my_team_data.get("picks", [])
-            transfers = my_team_data.get("transfers") or {}
-            bank = transfers.get("bank", 0)
-            sell = {
-                p["element"]: p["selling_price"]
-                for p in picks_list
-                if p.get("selling_price")
-            }
-            # A free hit squad reverts after the GW, so neither planning
-            # it as a wildcard nor from the squad it replaces is right
-            # (the card falls back to suggestions). "active" = played for
-            # the next deadline, as FPL's own web app reads it.
+            # "active" = played for the next deadline, as FPL's own web
+            # app reads it
             active_chip = next(
                 (
                     c.get("name")
@@ -113,8 +110,25 @@ async def build_transfer_plan(
                 ),
                 None,
             )
-            if active_chip == "freehit":
-                return unavailable("free_hit", [(mt_status, mt_age)])
+        except HTTPException as e:
+            # _get_json_auth turns FPL's 401/403 into an HTTPException
+            if e.status_code not in (401, 403):
+                raise
+            token = None  # rejected token — fall through to picks below
+        if active_chip == "freehit":
+            # my_team shows the Free Hit squad, with its bank and transfer
+            # count; the plan goes on from the squad it reverts to, which
+            # the public picks below still show until the deadline
+            free_hit_squad = [p["element"] for p in my_team_data.get("picks", [])]
+        elif token:
+            picks_list = my_team_data.get("picks", [])
+            transfers = my_team_data.get("transfers") or {}
+            bank = transfers.get("bank", 0)
+            sell = {
+                p["element"]: p["selling_price"]
+                for p in picks_list
+                if p.get("selling_price")
+            }
             # e.g. {"limit": 2, "made": 0, "bank": 23, "status": "cost"}.
             # FPL's web app charges no hits when limit is null or status
             # is "unlimited" (pre-season, or a wildcard this GW): plan the
@@ -123,11 +137,6 @@ async def build_transfer_plan(
             unlimited = limit is None or transfers.get("status") == "unlimited"
             ft = 0 if unlimited else max(0, limit - (transfers.get("made") or 0))
             reading = (mt_status, mt_age)
-        except HTTPException as e:
-            # _get_json_auth turns FPL's 401/403 into an HTTPException
-            if e.status_code not in (401, 403):
-                raise
-            token = None  # rejected token — fall through to picks below
 
     if reading is None:
         picks_result = await svc.picks_with_fallback(
@@ -197,23 +206,32 @@ async def build_transfer_plan(
         for g in range(len(gws))
     ]
 
-    def chip(name: str, choice: ChipChoice):
+    def chip(name: str, choice: ChipChoice, taken: Iterable[Optional[int]]):
         return chip_play(
             cw,
             name,
             choice,
             active_chip=active_chip,
-            wildcard=wildcard,
+            taken=set(taken),
             bb_gain=bb_gain,
         )
 
-    bb_play, bench_boost_gws, bench_boost = chip("bboost", bench_boost)
-    tc_play, triple_captain_gws, triple_captain = chip("3xc", triple_captain)
+    fh_play, free_hit_gws, free_hit_choice = chip("freehit", free_hit, [wildcard])
+    # Fixed (a chosen or active week), so its one window is that week
+    fh_gw = fh_play.windows[0][0] if fh_play else None
+    if len(set(free_hit_squad) & set(els)) != 15:
+        free_hit_squad = []
+    bb_play, bench_boost_gws, bench_boost = chip(
+        "bboost", bench_boost, [wildcard, fh_gw]
+    )
+    tc_play, triple_captain_gws, triple_captain = chip(
+        "3xc", triple_captain, [wildcard, fh_gw]
+    )
     # Two chips can't share a fixed week; keep the Bench Boost
     if isinstance(bench_boost, int) and triple_captain == bench_boost:
         tc_play, triple_captain = None, None
     keep = sorted(set(keep) & set(squad))
-    exclude = sorted(set(exclude) - set(squad))
+    exclude = sorted(set(exclude) - set(squad) - set(free_hit_squad))
 
     candidates = [
         e
@@ -235,6 +253,8 @@ async def build_transfer_plan(
         )
         for e in ranked[:PLAN_POOL_PER_POS]:
             pts_by_el[e["id"]] = window(e)
+    for el in free_hit_squad:
+        pts_by_el.setdefault(el, window(els[el]))
     pool = sorted(pts_by_el)
     cost = {el: sell[el] if el in sell else els[el]["now_cost"] for el in pool}
     model = build_plan_model(
@@ -252,6 +272,8 @@ async def build_transfer_plan(
         keep=keep,
         bench_boost=bb_play,
         triple_captain=tc_play,
+        free_hit=fh_gw,
+        free_hit_squad=free_hit_squad,
     )
 
     teams = {t["id"]: t for t in boot["teams"]}
@@ -277,13 +299,18 @@ async def build_transfer_plan(
         "free_transfers": ft,
         "unlimited_transfers": unlimited,
         "wildcard_gws": wildcard_gws,
-        # GWs Bench Boost / Triple Captain could be played in (empty when
+        # GWs Bench Boost / Triple Captain / Free Hit could be played in (empty when
         # used, or active this GW — see active_chip)
         "bench_boost_gws": bench_boost_gws,
         "triple_captain_gws": triple_captain_gws,
-        # "bboost" or "3xc" when played for the next GW (logged in only):
-        # the model plays it in gws[0]
-        "active_chip": active_chip if active_chip in ("bboost", "3xc") else None,
+        "free_hit_gws": free_hit_gws,
+        # The chip played for the next GW (logged in only): the model plays
+        # it in gws[0], a Free Hit around the 15 already picked
+        "active_chip": (
+            active_chip if active_chip in ("bboost", "3xc", "freehit") else None
+        ),
+        # The GW the model plans as a Free Hit: chosen, or active
+        "free_hit_gw": fh_gw,
         # The wildcard chosen from wildcard_gws (the model also plans
         # gws[0] as one when transfers are unlimited)
         "options": {
@@ -291,6 +318,7 @@ async def build_transfer_plan(
             "wildcard": None if unlimited else wildcard,
             "bench_boost": bench_boost,
             "triple_captain": triple_captain,
+            "free_hit": free_hit_choice,
             "keep": keep,
             "exclude": [
                 {"id": el, "name": els[el].get("web_name")}
