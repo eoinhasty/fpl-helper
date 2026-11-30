@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Segmented } from "../controls/Segmented";
+import { Tabs } from "../controls/Tabs";
 import CaptaincyCard from "./CaptaincyCard";
 import FootballFixturesCard from "./FootballFixturesCard";
 import HealthCard from "./HealthCard";
@@ -31,40 +31,39 @@ export default function RightPanel({
 
   return (
     <div className="space-y-4">
-      <Segmented<Tab>
+      <Tabs<Tab>
         value={tab}
         onChange={setTab}
-        fullWidth
+        idBase="right-panel"
         ariaLabel="Right panel sections"
+        panelClassName="space-y-4"
         options={[
-          { label: "Squad", value: "squad" },
+          { label: "My team", value: "squad" },
           { label: "Football", value: "football" },
         ]}
-      />
-
-      {tab === "squad" && (
-        <>
-          <CaptaincyCard
-            entry={entry}
-            players={players}
-            loading={loading}
-            error={error}
-            isHistorical={isHistorical}
-            lockedGw={lockedGw}
-          />
-          <HealthCard entry={entry} players={players} loading={loading} error={error} isHistorical={isHistorical} />
-          <InternationalDutyCard players={players} squadLoading={loading} />
-          <HotNewsCard />
-        </>
-      )}
-
-      {tab === "football" && (
-        <>
-          <NextMatchCard />
-          <StandingsCard />
-          <FootballFixturesCard />
-        </>
-      )}
+      >
+        {tab === "squad" ? (
+          <>
+            <CaptaincyCard
+              entry={entry}
+              players={players}
+              loading={loading}
+              error={error}
+              isHistorical={isHistorical}
+              lockedGw={lockedGw}
+            />
+            <HealthCard entry={entry} players={players} loading={loading} error={error} isHistorical={isHistorical} />
+            <InternationalDutyCard players={players} squadLoading={loading} />
+            <HotNewsCard />
+          </>
+        ) : (
+          <>
+            <NextMatchCard />
+            <StandingsCard />
+            <FootballFixturesCard />
+          </>
+        )}
+      </Tabs>
     </div>
   );
 }
