@@ -1,4 +1,5 @@
 import AppShell from "../components/layout/AppShell";
+import PageHeader from "../components/layout/PageHeader";
 import Card from "../components/ui/Card";
 import DataCard from "../components/ui/DataCard";
 import PlayerOpen from "../components/squad/PlayerOpen";
@@ -78,16 +79,18 @@ export default function TrackRecordPage() {
   return (
     <PlayerDetailContext.Provider value={playerDetail.open}>
       <AppShell>
-        <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1100 }}>
-          <div>
-            <h1 className="text-lg font-semibold text-foreground">Model track record</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+        <PageHeader
+          maxWidthPx={1100}
+          title="Model track record"
+          description={
+            <>
               How the points model behind the captain picks, Best XI and transfer plan has done each gameweek
               {data?.season ? ` of ${data.season}` : ""}: what it projected before the deadline against what players
               scored.
-            </p>
-          </div>
-
+            </>
+          }
+        />
+        <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1100 }}>
           {gws.length > 0 && (
             <div className={`grid gap-3 sm:grid-cols-2 ${s.captains ? "lg:grid-cols-3" : ""}`}>
               <Tile

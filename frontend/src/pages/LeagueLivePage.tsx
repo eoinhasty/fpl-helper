@@ -1,6 +1,7 @@
 import * as React from "react";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import AppShell from "../components/layout/AppShell";
+import PageHeader from "../components/layout/PageHeader";
 import DataCard from "../components/ui/DataCard";
 import LeagueTable from "../components/league/LeagueTable";
 import YourPosition from "../components/league/YourPosition";
@@ -78,18 +79,20 @@ export default function LeagueLivePage() {
   return (
     <PlayerDetailContext.Provider value={playerDetail.open}>
       <AppShell>
-        <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1120 }}>
-          <div>
+        <PageHeader
+          maxWidthPx={1120}
+          above={
             <Link
               to="/"
-              className="rounded text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="mb-1 inline-block rounded text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               ← Dashboard
             </Link>
-            <h1 className="mt-1 text-xl font-semibold text-foreground">{data?.league.name ?? "League"}</h1>
-            {data?.available && <StatusLine data={data} live={live} />}
-          </div>
-
+          }
+          title={data?.league.name ?? "League"}
+          below={data?.available && <StatusLine data={data} live={live} />}
+        />
+        <div className="mx-auto w-full space-y-4 px-4 py-4" style={{ maxWidth: 1120 }}>
           {me && (
             <DataCard title="Your position">
               <YourPosition me={me} rows={rows} players={players} />

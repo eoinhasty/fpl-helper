@@ -1,5 +1,6 @@
 import * as React from "react";
 import AppShell from "../components/layout/AppShell";
+import PageHeader from "../components/layout/PageHeader";
 import DataCard from "../components/ui/DataCard";
 import PlayerTable from "../components/planner/PlayerTable";
 import DraftPanel from "../components/planner/DraftPanel";
@@ -33,19 +34,22 @@ export default function PlannerPage() {
 
   return (
     <AppShell>
+      <PageHeader
+        title="Squad planner"
+        description="Draft a 15-player squad on a £100m budget. It's a sandbox — nothing here changes your FPL team."
+        actions={
+          <button
+            type="button"
+            className="btn cursor-pointer"
+            aria-pressed={showPitch}
+            onClick={() => setShowPitch((v) => !v)}
+          >
+            {showPitch ? "Hide pitch" : "View pitch"}
+          </button>
+        }
+      />
       <div className="mx-auto flex w-full flex-col gap-5 px-4 py-4 lg:flex-row" style={{ maxWidth: 1400 }}>
         <div className="min-w-0 flex-1">
-          <div className="mb-3 flex items-center justify-between gap-4">
-            <h1 className="text-lg font-semibold text-foreground">Squad planner</h1>
-            <button
-              type="button"
-              onClick={() => setShowPitch((v) => !v)}
-              className="h-9 cursor-pointer rounded-xl border border-border bg-card px-3 text-sm text-foreground transition hover:bg-muted/60"
-            >
-              {showPitch ? "Hide pitch" : "View pitch"}
-            </button>
-          </div>
-
           {showPitch && (
             <div className="mb-4">
               <DataCard title={`Your squad (${draft.picks.length}/15)`}>
