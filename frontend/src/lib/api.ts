@@ -50,6 +50,7 @@ export async function apiError(r: Response): Promise<ApiError> {
 }
 
 export const isUnauthorized = (e: unknown) => e instanceof ApiError && e.status === 401;
+const isForbidden = (e: unknown) => e instanceof ApiError && e.status === 403;
 
 // fetch JSON, throw an ApiError on non-2xx
 async function fetchJSON<T>(url: string, init?: RequestInit): Promise<{ json: T; resp: Response }> {
@@ -143,6 +144,10 @@ export async function getLive(entry: number, opts?: { forceRefresh?: boolean }):
   try {
     return await attempt();
   } catch (e: unknown) {
+    // FPL answers a bad or expired token with 401 and a valid login asking for
+    // another manager's /my-team/ with 403 — the same split as the transfer
+    // endpoints' `not_owner`, so a refresh couldn't help and the login stays
+    if (isForbidden(e)) throw new Error("NOT_OWNER", { cause: e });
     if (!isUnauthorized(e)) throw e;
     if (await tryRefresh()) {
       try {
@@ -151,6 +156,7 @@ export async function getLive(entry: number, opts?: { forceRefresh?: boolean }):
         // Refresh succeeded but FPL still rejects the new token — same outcome
         // as an expired session, so route it to the re-login flow too.
         if (isUnauthorized(retryErr)) throw new Error("AUTH_EXPIRED", { cause: retryErr });
+        if (isForbidden(retryErr)) throw new Error("NOT_OWNER", { cause: retryErr });
         throw retryErr;
       }
     }
