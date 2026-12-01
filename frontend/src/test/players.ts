@@ -1,5 +1,5 @@
 // Test-only factories for lib/ tests
-import type { Player } from "../lib/types";
+import type { Player, PoolPlayer, PoolPosition } from "../lib/types";
 
 /** A player in squad slot `slot` (its element id too); 1–11 start. */
 export function player(slot: number, position: Player["position"], extra: Partial<Player> = {}): Player {
@@ -22,3 +22,8 @@ export function squad(positions: number[], extra: (slot: number) => Partial<Play
 }
 
 export const POSITIONS_442 = [1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 1, 2, 3, 4];
+
+/** A /api/players pool entry (code = id). */
+export function poolPlayer(id: number, position: PoolPosition, extra: Partial<PoolPlayer> = {}): PoolPlayer {
+  return { id, code: id, web_name: `P${id}`, team: 1, position, now_cost: 50, ...extra };
+}

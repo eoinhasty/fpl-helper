@@ -135,7 +135,8 @@ async def build_transfer_plan(
             # first GW as a wildcard
             limit = transfers.get("limit")
             unlimited = limit is None or transfers.get("status") == "unlimited"
-            ft = 0 if unlimited else max(0, limit - (transfers.get("made") or 0))
+            if not unlimited:
+                ft = max(0, limit - (transfers.get("made") or 0))
             reading = (mt_status, mt_age)
 
     if reading is None:
@@ -172,6 +173,11 @@ async def build_transfer_plan(
     # next GW uses its window up, and holds that GW (one chip per GW).
     history, _, _ = await svc.entry_history(entry_id)
     played = [(c.get("name"), c.get("event", 0)) for c in history.get("chips", [])]
+    if unlimited:
+        # my_team's count means nothing under unlimited transfers, but the
+        # plan needs the one the week after inherits: what was held before
+        # an active wildcard, and 1 for GW2 pre-season (no history yet)
+        ft = free_transfers(history.get("current", []), history.get("chips", []))
     if active_chip:
         played.append((active_chip, gws[0]))
 
