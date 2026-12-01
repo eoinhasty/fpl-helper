@@ -22,6 +22,8 @@ import BestXiBanner from "../components/squad/BestXiBanner";
 import { PlayerDetailContext, usePlayerDetailHost } from "../hooks/usePlayerDetail";
 import LiveAuthGate from "../components/squad/LiveAuthGate";
 import PreSeasonNotice from "../components/squad/PreSeasonNotice";
+import LiveNotOwnerNotice from "../components/squad/LiveNotOwnerNotice";
+import { clearAuth } from "../lib/api";
 
 type Mode = "live" | "squad";
 
@@ -68,6 +70,11 @@ export default function SquadDashboard() {
 
   const loading = mode === "live" ? liveLoading : squadLoading;
   const error = mode === "live" ? liveError : squadError;
+  // Live can't load for this login (none or expired, or another manager's):
+  // the gate or the not-owner notice says so, and `data` is the public squad
+  // (useSquad's fallback), so the error never shows as a raw string
+  const liveBlocked = mode === "live" && (error === "AUTH_EXPIRED" || error === "NOT_OWNER");
+  const shownError = liveBlocked ? null : error;
 
   const playerDetail = usePlayerDetailHost({
     squad: data?.players,
@@ -187,7 +194,7 @@ export default function SquadDashboard() {
       entry={entry}
       players={data?.players}
       loading={loading}
-      error={error === "AUTH_EXPIRED" ? null : error}
+      error={shownError}
       isHistorical={isHistorical}
       lockedGw={lockedGw}
       gw={data?.fixture_gw ?? data?.used_gw}
@@ -293,17 +300,15 @@ export default function SquadDashboard() {
     </div>
   );
 
-  const loggedOutLive = mode === "live" && error === "AUTH_EXPIRED";
   const statusBarProps = {
     gw: data?.fixture_gw ?? data?.used_gw,
     deadlineISO: data?.deadline,
     teamValue: data?.team_value,
     teamBank: data?.team_bank,
     activeChip: data?.active_chip ?? null,
-    // Logged out on Live there's no live data: the cache age and LIVE badge
-    // would be left over from Squad mode
-    cache: loggedOutLive ? { status: null, ageSeconds: null } : (cache ?? { status: null, ageSeconds: null }),
-    isLive: mode === "live" && !loggedOutLive,
+    // Blocked on Live, the header shows the public squad's GW, not LIVE
+    cache: cache ?? { status: null, ageSeconds: null },
+    isLive: mode === "live" && !liveBlocked,
     isSwitching,
   };
 
@@ -347,10 +352,19 @@ export default function SquadDashboard() {
       <DashboardLayout left={left} right={right} stickyOffsetPx={headerH}>
         {mode === "live" ? (
           <LiveAuthGate key={error === "AUTH_EXPIRED" ? "expired" : "authed"} onAuthenticated={loadLive}>
-            {isPreSeason ? (
+            {error === "NOT_OWNER" ? (
+              <LiveNotOwnerNotice
+                entry={entry}
+                onShowSquad={() => setMode("squad")}
+                onSignOut={() => {
+                  clearAuth();
+                  loadLive(); // no token now, so this shows the sign-in form
+                }}
+              />
+            ) : isPreSeason ? (
               <PreSeasonNotice deadlineISO={data?.deadline} />
             ) : (
-              squadView(error === "AUTH_EXPIRED" ? null : error)
+              squadView(shownError)
             )}
           </LiveAuthGate>
         ) : isPreSeason ? (

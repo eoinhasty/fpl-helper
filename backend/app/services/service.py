@@ -127,10 +127,15 @@ class FPLService:
         r = await self.public.get(
             path, params=params, headers=_auth_headers_from(token)
         )
-        if r.status_code in (401, 403):
+        # FPL answers a bad or expired token with 401, and a valid one asking
+        # for another manager's team with 403 (see token_rejection)
+        if r.status_code == 401:
             raise HTTPException(
-                r.status_code,
-                detail="Your FPL session has expired. Please log in again.",
+                401, detail="Your FPL session has expired. Please log in again."
+            )
+        if r.status_code == 403:
+            raise HTTPException(
+                403, detail="This FPL account doesn't manage that team."
             )
         r.raise_for_status()
         return r.json()

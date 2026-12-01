@@ -136,6 +136,25 @@ export function useSquad(entry: number | "") {
     [entry, _load],
   );
 
+  // Live can't load (signed out, or signed in to another manager's account):
+  // fill the status bar and right panel from the public squad instead, which
+  // anyone can see, rather than leaving "GW— · Value —" next to the sign-in
+  // card. It rides on the failed live request's id, so a later live load or a
+  // mode switch discards it.
+  const _publicFallback = useCallback(async () => {
+    if (!entry) return;
+    const id = liveReqId.current;
+    try {
+      const res = await getSquad(Number(entry));
+      if (id !== liveReqId.current) return;
+      setData(res.data);
+      setCache(res.cache);
+      if (res.data.season_status) setSeasonStatus(res.data.season_status);
+    } catch {
+      // the header just stays empty, as before
+    }
+  }, [entry]);
+
   const loadLive = useCallback(
     (forceRefresh = false) => {
       if (!entry) return;
@@ -149,10 +168,11 @@ export function useSquad(entry: number | "") {
         (msg) => {
           // Logged out already (no token): nothing to clear, so no logout request
           if (msg === "AUTH_EXPIRED" && isAuthenticated()) clearAuth();
+          if (msg === "AUTH_EXPIRED" || msg === "NOT_OWNER") _publicFallback();
         },
       );
     },
-    [entry, _load],
+    [entry, _load, _publicFallback],
   );
 
   // Drop stale cross-mode data (e.g. a "pre_season" squad snapshot lingering
