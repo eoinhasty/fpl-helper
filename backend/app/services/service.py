@@ -20,7 +20,7 @@ from app.services.gameweeks import (
     season_status,
     upcoming_event,
 )
-from app.services.planner import MAX_PER_CLUB
+from app.services.planner import MAX_PER_CLUB, free_hit_reverts_to
 from app.services.prices import price_outlook
 from app.services import track_record
 from app.services.scoring import (
@@ -1331,13 +1331,14 @@ class FPLService:
         )
 
     async def reverted_picks(self, entry_id: int, picks_data: dict, gw: int) -> dict:
-        """The picks to plan transfers from: a free hit squad reverts after
-        its GW, so that GW's picks give way to the GW before's (squad and
-        bank). Unchanged otherwise, or if the earlier picks can't be had."""
-        if picks_data.get("active_chip") != "freehit" or gw <= 1:
+        """The picks to plan transfers from (planner.free_hit_reverts_to):
+        unchanged, or the earlier GW's when a Free Hit reverts, unless they
+        can't be had."""
+        revert_gw = free_hit_reverts_to(picks_data, gw)
+        if revert_gw is None:
             return picks_data
         try:
-            prev, _, _ = await self.picks(entry_id, gw - 1)
+            prev, _, _ = await self.picks(entry_id, revert_gw)
         except httpx.HTTPStatusError:
             return picks_data
         return prev

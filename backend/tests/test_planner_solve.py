@@ -5,7 +5,15 @@ read_plan. Small hand-built squads where the right plan is obvious."""
 import highspy
 import pytest
 
-from app.services.planner import HIT_COST, SQUAD_QUOTA, build, read_plan, to_lp
+from app.services.planner import (
+    HIT_COST,
+    MAX_PER_CLUB,
+    SQUAD_QUOTA,
+    XI_RANGE,
+    build,
+    read_plan,
+    to_lp,
+)
 
 GWS = [10, 11, 12]
 PRICE = 50
@@ -16,20 +24,24 @@ POS = {p: 1 if p <= 2 else 2 if p <= 7 else 3 if p <= 12 else 4 for p in SQUAD}
 assert [list(POS.values()).count(t) for t in SQUAD_QUOTA] == list(SQUAD_QUOTA.values())
 
 
-def _plan(candidates, *, free_transfers=1, **kw):
+def _plan(candidates, *, free_transfers=1, cost=None, team=None, budget=None, **kw):
     """Solve with every squad player on 2 pts a GW; candidates:
-    {id: (element_type, [pts per GW])}, each from its own club."""
+    {id: (element_type, [pts per GW])}, each from its own club. cost/team:
+    overrides of PRICE and the own club; budget: of 15 × PRICE."""
     pos = {**POS, **{p: t for p, (t, _) in candidates.items()}}
     pool = sorted(pos)
     pts = {(p, gw): 2.0 for p in SQUAD for gw in GWS}
     for p, (_, row) in candidates.items():
         pts.update({(p, gw): x for gw, x in zip(GWS, row)})
+    cost = {p: PRICE for p in pool} | (cost or {})
+    team = {p: p for p in pool} | (team or {})
+    budget = PRICE * len(SQUAD) if budget is None else budget
     m = build(
         pool,
         pts,
-        {p: PRICE for p in pool},
-        PRICE * len(SQUAD),
-        {p: p for p in pool},
+        cost,
+        budget,
+        team,
         pos,
         SQUAD,
         free_transfers,
@@ -44,7 +56,7 @@ def _plan(candidates, *, free_transfers=1, **kw):
     h.run()
     assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
     values = dict(zip(h.getLp().col_names_, h.getSolution().col_value))
-    return read_plan(
+    weeks = read_plan(
         values,
         pool,
         pts,
@@ -54,6 +66,30 @@ def _plan(candidates, *, free_transfers=1, **kw):
         wildcard=kw.get("wildcard"),
         free_hit=kw.get("free_hit"),
     )
+    pinned = set(kw.get("free_hit_squad", ()))
+    for w in weeks:
+        _assert_legal(w, pos, team, cost, budget, bench_boost=w["chip"] == "bboost")
+        if not (w["chip"] == "freehit" and pinned):
+            assert sum(cost[p] for p in w["squad"]) <= budget
+    return weeks
+
+
+def _assert_legal(week, pos, team, cost, budget, *, bench_boost=False):
+    """FPL's squad and lineup rules, on one decoded week."""
+    sq, xi = week["squad"], week["xi"]
+    assert len(sq) == 15
+    for t, quota in SQUAD_QUOTA.items():
+        assert sum(pos[p] == t for p in sq) == quota
+    for club in {team[p] for p in sq}:
+        assert sum(team[p] == club for p in sq) <= MAX_PER_CLUB
+    assert set(xi) <= set(sq)
+    if bench_boost:
+        assert sorted(xi) == sorted(sq)
+    else:
+        assert len(xi) == 11
+        for t, (lo, hi) in XI_RANGE.items():
+            assert lo <= sum(pos[p] == t for p in xi) <= hi
+    assert week["captain"] in xi
 
 
 def _read_lp(h, lp: str):
@@ -152,3 +188,69 @@ def test_free_hit_at_either_end_of_the_horizon(gw):
     g = GWS.index(gw)
     assert weeks[g]["chip"] == "freehit" and weeks[g]["into"] == [101]
     assert all(101 not in w["squad"] for k, w in enumerate(weeks) if k != g)
+
+
+def test_an_obvious_upgrade_is_bought_and_decoded():
+    weeks = _plan({101: (3, [10, 10, 10])})
+    first = weeks[0]
+    assert first["into"] == [101] and len(first["out"]) == 1
+    assert POS[first["out"][0]] == 3 and first["hits"] == 0
+    assert first["captain"] == 101 and 101 in first["xi"]
+    # 10 others on 2, the upgrade on 10, captained
+    assert first["points"] == pytest.approx(10 * 2 + 10 + 10)
+    # Bought once, then kept
+    assert all(101 in w["squad"] and w["into"] == [] for w in weeks[1:])
+
+
+def test_the_bank_caps_the_squad_price():
+    # One more than the bank allows, and nothing cheaper to fund it
+    pricey = {101: (3, [10, 10, 10])}
+    weeks = _plan(pricey, cost={101: PRICE + 1})
+    assert all(101 not in w["squad"] for w in weeks)
+    weeks = _plan(pricey, cost={101: PRICE + 1}, budget=PRICE * 15 + 1)
+    assert 101 in weeks[0]["squad"]
+
+
+def test_never_more_than_three_from_one_club():
+    # Four great midfielders from one club, and the free transfers to buy
+    # them all
+    stars = {100 + k: (3, [10, 10, 10]) for k in range(1, 5)}
+    weeks = _plan(stars, free_transfers=5, team={p: 99 for p in stars})
+    assert all(sum(p in stars for p in w["squad"]) == MAX_PER_CLUB for w in weeks)
+
+
+@pytest.mark.parametrize("gain, hit", [(3, False), (6, True)])
+def test_a_hit_is_taken_only_when_it_pays(gain, hit):
+    # Two one-week hauls with one free transfer: the second costs a hit,
+    # worth it for a 6-point gain, not a 3-point one
+    hauls = {101: (3, [12, 2, 2]), 102: (3, [2 + gain, 2, 2])}
+    weeks = _plan(hauls)
+    assert (102 in weeks[0]["into"]) is hit
+    assert weeks[0]["hits"] == (1 if hit else 0)
+    assert 101 in weeks[0]["into"]
+
+
+def test_no_hits_option_forbids_the_hit():
+    hauls = {101: (3, [12, 2, 2]), 102: (3, [8, 2, 2])}
+    weeks = _plan(hauls, no_hits=True)
+    assert weeks[0]["into"] == [101]
+    assert all(w["hits"] == 0 for w in weeks)
+
+
+def test_wildcard_week_banks_no_free_transfer():
+    # As for the Free Hit: two upgrades from GW11 both fit there after a
+    # rolled GW10, but a GW10 wildcard keeps the count at one. The wildcard
+    # buys nothing (max_now=0), so only the count differs.
+    ups = {101: (3, [0, 3.5, 3.5]), 102: (3, [0, 3.5, 3.5])}
+    rolled = _plan(ups, max_now=0)
+    assert sorted(rolled[1]["into"]) == [101, 102]
+    after_wc = _plan(ups, wildcard=10, max_now=0)
+    assert len(after_wc[1]["into"]) == 1 and after_wc[1]["hits"] == 0
+    assert len(after_wc[2]["into"]) == 1
+
+
+def test_wildcard_rebuilds_the_squad_without_hits():
+    hauls = {100 + p: (POS[p], [3, 3, 3]) for p in SQUAD}
+    weeks = _plan(hauls, wildcard=10)
+    assert sorted(weeks[0]["into"]) == sorted(hauls)
+    assert all(w["hits"] == 0 for w in weeks)

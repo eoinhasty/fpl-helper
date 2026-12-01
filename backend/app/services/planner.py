@@ -85,10 +85,15 @@ def build(
 ) -> Model:
     """pool: candidate ids, including the current squad. pts[(id, gw)]:
     expected points. cost[id]: selling price for squad players, buying price
-    otherwise. team/pos: id -> club/element_type. At most one of Bench Boost
-    and Triple Captain per GW; keeping either off a wildcard or Free Hit week
-    (FPL's one chip per GW) is the caller's job, since an unlimited first GW
-    (pre-season) is planned as a wildcard without being one.
+    otherwise. team/pos: id -> club/element_type. free_transfers: held for
+    gws[0] (under a wildcard there, the count it carries over). At most one
+    of Bench Boost and Triple Captain per GW; keeping either off a wildcard
+    or Free Hit week (FPL's one chip per GW) is the caller's job, since an
+    unlimited first GW (pre-season) is planned as a wildcard without being
+    one.
+
+    wildcard: a GW to play it in. Its transfers are free, and the count of
+    free transfers carries over it unchanged, as over a Free Hit.
 
     free_hit: a GW to play it in. That week's squad is any legal 15 within
     the budget, with no transfers counted, and the week after carries on
@@ -205,8 +210,9 @@ def build(
         if g == 0:
             m.add({FT(0): 1}, free_transfers, free_transfers)
         else:
-            # A Free Hit week banks no transfer: the count carries over as is
-            banked = 0 if g - 1 == fg else 1
+            # A Free Hit or wildcard week banks no transfer: the count
+            # carries over as is
+            banked = 0 if g - 1 in (fg, wg) else 1
             m.add({FT(g): 1, FT(g - 1): -1, F(g - 1): 1}, -INF, banked)
         m.ub[FT(g)] = MAX_FT
 
@@ -356,6 +362,15 @@ def free_transfers(history: List[dict], chips: List[dict]) -> int:
             continue
         ft = min(MAX_FT, max(ft - (h.get("event_transfers") or 0), 0) + 1)
     return ft
+
+
+def free_hit_reverts_to(picks: dict, gw: int) -> Optional[int]:
+    """The GW whose picks to plan transfers from in place of GW `gw`'s, or
+    None to keep them: a Free Hit squad reverts after its GW to the one
+    before it (squad and bank). GW1 has none before it to revert to."""
+    if picks.get("active_chip") == "freehit" and gw > 1:
+        return gw - 1
+    return None
 
 
 def _num(x: float) -> str:
