@@ -1,7 +1,7 @@
 # Pinned: the scheduled projections workflow installs these, so a new release
 # should arrive as a Dependabot PR rather than silently change published numbers
-httpx==0.28.1
-numpy==2.5.4
+httpx==0.29.0
+numpy==2.5.5
 scipy==1.18.1
-pandas==3.1.0
+pandas==3.1.1
 scikit-learn==1.9.1
