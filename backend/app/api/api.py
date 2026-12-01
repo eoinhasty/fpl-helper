@@ -687,6 +687,8 @@ async def transfer_plan(
     # A GW, or "best" for the solver to pick the week
     bench_boost: Optional[str] = Query(None, pattern=r"^(best|\d{1,2})$"),
     triple_captain: Optional[str] = Query(None, pattern=r"^(best|\d{1,2})$"),
+    # A GW only: no "best" for a Free Hit
+    free_hit: Optional[int] = None,
 ):
     svc: FPLService = request.app.state.svc
     # Same per-request token as /transfer-suggestions (exact selling prices
@@ -706,6 +708,7 @@ async def transfer_plan(
         exclude=exclude,
         bench_boost=chip(bench_boost),
         triple_captain=chip(triple_captain),
+        free_hit=free_hit,
     )
     combined_status, combined_age = combine_cache(*readings)
     set_cache_headers(

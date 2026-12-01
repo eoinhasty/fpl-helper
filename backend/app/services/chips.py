@@ -5,7 +5,7 @@ and how a chip choice becomes a planner.ChipPlay. Pure: no I/O."""
 from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Collection, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from app.services.planner import ChipPlay
 
@@ -62,24 +62,26 @@ def chip_play(
     choice: ChipChoice,
     *,
     active_chip: Optional[str],
-    wildcard: Optional[int],
+    taken: Collection[Optional[int]],
     bb_gain: Sequence[float],
 ) -> Tuple[Optional[ChipPlay], List[int], ChipChoice]:
     """The chip as planned (ChipPlay), its open GWs, and the choice as
-    applied. bb_gain: the current squad's projected Bench Boost gain in each
-    GW of the horizon."""
+    applied. taken: GWs already given to another chip (a chosen wildcard or
+    Free Hit week). bb_gain: the current squad's projected Bench Boost gain
+    in each GW of the horizon. A Free Hit only takes a fixed GW, not
+    "best"."""
     gws = list(cw.gws)
     if active_chip == name:
         return ChipPlay([[gws[0]]], required=True), [], None
 
     def free(windows: List[List[int]]) -> List[List[int]]:
-        # FPL allows one chip per GW: not in a chosen wildcard week
-        windows = [[g for g in w if g != wildcard] for w in windows]
+        # FPL allows one chip per GW
+        windows = [[g for g in w if g not in taken] for w in windows]
         return [w for w in windows if w]
 
     windows = free(cw.windows(name))
     open_gws = sum(windows, [])
-    if choice == "best" and open_gws:
+    if choice == "best" and open_gws and name != "freehit":
         # A Triple Captain waits for a double GW (else the window's
         # last GW). Picked from any week, the solver spends it as soon
         # as a window opens: within 5 GWs the top captain projects

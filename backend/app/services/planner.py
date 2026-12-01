@@ -3,8 +3,8 @@
 Picks the squad, starting XI and captain for each GW in the horizon to
 maximise expected points minus hits, under FPL's rules: budget (selling
 prices), 2/5/5/3 squad, max 3 per club, valid formations, one free transfer
-per GW with rollover (max 5), 4-point hits, optional wildcard, Bench Boost
-and Triple Captain.
+per GW with rollover (max 5), 4-point hits, optional wildcard, Free Hit,
+Bench Boost and Triple Captain.
 
 One formulation, two solvers: tools/analysis/solver.py (and through it
 backend/scripts/backtest_transfers.py) solves `build()`'s model with scipy,
@@ -79,15 +79,25 @@ def build(
     keep: Iterable[int] = (),
     bench_boost: Optional[ChipPlay] = None,
     triple_captain: Optional[ChipPlay] = None,
+    free_hit: Optional[int] = None,
+    free_hit_squad: Iterable[int] = (),
     bench_weight: float = 0.1,
 ) -> Model:
     """pool: candidate ids, including the current squad. pts[(id, gw)]:
     expected points. cost[id]: selling price for squad players, buying price
     otherwise. team/pos: id -> club/element_type. At most one of Bench Boost
-    and Triple Captain per GW; keeping either off a wildcard week (FPL's one
-    chip per GW) is the caller's job, since an unlimited first GW (pre-season)
-    is planned as a wildcard without being one."""
+    and Triple Captain per GW; keeping either off a wildcard or Free Hit week
+    (FPL's one chip per GW) is the caller's job, since an unlimited first GW
+    (pre-season) is planned as a wildcard without being one.
+
+    free_hit: a GW to play it in. That week's squad is any legal 15 within
+    the budget, with no transfers counted, and the week after carries on
+    from the squad before it, as FPL reverts it; free transfers keep their
+    count over it (planner.free_transfers). free_hit_squad: the 15 already
+    picked for an active Free Hit, held in its week (no budget row: their
+    prices may have moved since they were bought)."""
     squad = set(squad)
+    free_hit_squad = list(free_hit_squad)
     P, G = len(pool), len(gws)
     idx = {p: i for i, p in enumerate(pool)}
     nb = P * G
@@ -150,8 +160,10 @@ def build(
         by_pos.setdefault(pos[p], []).append(p)
 
     wg = gws.index(wildcard) if wildcard else None
+    fg = gws.index(free_hit) if free_hit in gws else None
     for g in range(G):
-        m.add({v(X, idx[p], g): cost[p] for p in pool}, 0, budget)
+        if not (g == fg and free_hit_squad):
+            m.add({v(X, idx[p], g): cost[p] for p in pool}, 0, budget)
         for el_type, quota in SQUAD_QUOTA.items():
             m.add({v(X, idx[p], g): 1 for p in by_pos.get(el_type, [])}, quota, quota)
         for ps in by_club.values():
@@ -172,9 +184,16 @@ def build(
             i = idx[p]
             m.add({v(Y, i, g): 1, v(X, i, g): -1}, -INF, 0)
             m.add({v(C, i, g): 1, v(Y, i, g): -1}, -INF, 0)
+            if g == fg:
+                # The Free Hit squad stands alone: no flow, no transfers
+                m.ub[v(IN, i, g)] = m.ub[v(OUT, i, g)] = 0
+                continue
+            # Transfers are made from the previous GW's squad, or from the
+            # one before a Free Hit, which reverts
+            src = g - 2 if fg is not None and g == fg + 1 else g - 1
             flow = {v(X, i, g): 1, v(IN, i, g): -1, v(OUT, i, g): 1}
-            if g:
-                flow[v(X, i, g - 1)] = -1
+            if src >= 0:
+                flow[v(X, i, src)] = -1
                 m.add(flow, 0, 0)
             else:
                 init = 1 if p in squad else 0
@@ -186,9 +205,16 @@ def build(
         if g == 0:
             m.add({FT(0): 1}, free_transfers, free_transfers)
         else:
-            m.add({FT(g): 1, FT(g - 1): -1, F(g - 1): 1}, -INF, 1)
+            # A Free Hit week banks no transfer: the count carries over as is
+            banked = 0 if g - 1 == fg else 1
+            m.add({FT(g): 1, FT(g - 1): -1, F(g - 1): 1}, -INF, banked)
         m.ub[FT(g)] = MAX_FT
 
+    if fg is not None:
+        m.ub[H(fg)] = m.ub[F(fg)] = 0
+        for p in free_hit_squad:
+            if p in idx:
+                m.lb[v(X, idx[p], fg)] = 1
     if wg is not None:
         m.ub[H(wg)] = m.ub[F(wg)] = 0
     if max_now is not None:
@@ -229,7 +255,9 @@ def build(
             m.ub[v(X, idx[p], 0)] = 0
     for p in keep:
         for g in range(G):
-            m.lb[v(X, idx[p], g)] = 1
+            # Kept means not sold; a Free Hit week may still leave him out
+            if g != fg:
+                m.lb[v(X, idx[p], g)] = 1
     return m
 
 
@@ -242,11 +270,13 @@ def read_plan(
     gws: Sequence[int],
     *,
     wildcard: Optional[int] = None,
+    free_hit: Optional[int] = None,
 ) -> List[dict]:
     """A solution ({variable name: value}) as one dict per GW: squad, xi
     (all 15 under a Bench Boost), captain, hits, out, into, chip
-    ("bboost"/"3xc"/None), points (XI + captain, the captain again under a
-    Triple Captain, before hits)."""
+    ("bboost"/"3xc"/"freehit"/None), points (XI + captain, the captain
+    again under a Triple Captain, before hits). A Free Hit week's out/into
+    are against the squad before it, which the week after carries on from."""
 
     def on(block: str, p: int, g: int) -> bool:
         return values.get(f"{block}_{p}_{g}", 0) > 0.5
@@ -256,9 +286,11 @@ def read_plan(
         sq = [p for p in pool if on("x", p, g)]
         xi = [p for p in pool if on("y", p, g)]
         cap = next(p for p in pool if on("c", p, g))
-        hits = 0 if gw == wildcard else round(values.get(f"h_{g}", 0))
+        hits = 0 if gw in (wildcard, free_hit) else round(values.get(f"h_{g}", 0))
         chip = (
-            "bboost"
+            "freehit"
+            if gw == free_hit
+            else "bboost"
             if values.get(f"bb_{g}", 0) > 0.5
             else "3xc"
             if values.get(f"tc_{g}", 0) > 0.5
@@ -283,7 +315,8 @@ def read_plan(
                 points=sum(pts[(p, gw)] for p in xi) + captain_x * pts[(cap, gw)],
             )
         )
-        prev = sq
+        if gw != free_hit:
+            prev = sq
     return plan
 
 

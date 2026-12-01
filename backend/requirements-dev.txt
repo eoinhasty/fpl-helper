@@ -3,3 +3,6 @@
 ruff==0.17.4
 pip-audit==2.10.1
 pytest==9.2.0
+# Solves planner.build models in tests/test_planner_solve.py (the browser runs
+# the same HiGHS as highs-js)
+highspy==1.16.0

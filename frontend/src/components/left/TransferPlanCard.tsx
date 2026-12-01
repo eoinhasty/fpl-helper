@@ -55,24 +55,31 @@ function MoveRow({
   into,
   resp,
   gwIndex,
+  freeHit,
   constrain,
 }: {
   out: number;
   into: number;
   resp: Available;
   gwIndex: number;
+  /** A Free Hit week's move, undone the next GW */
+  freeHit: boolean;
   constrain: Constrain;
 }) {
   const o = resp.players[out];
   const i = resp.players[into];
-  // The planner buys for the rest of the horizon, not just this GW
-  const sum = (pts: number[]) => pts.slice(gwIndex).reduce((s, x) => s + x, 0);
+  // The planner buys for the rest of the horizon, not just this GW (a Free
+  // Hit's buys last one GW)
+  const until = freeHit ? gwIndex + 1 : resp.gws.length;
+  const sum = (pts: number[]) => pts.slice(gwIndex, until).reduce((s, x) => s + x, 0);
   const gain = sum(i.pts) - sum(o.pts);
-  const lastGw = resp.gws[resp.gws.length - 1];
+  const thisGwOnly = until === gwIndex + 1;
+  const lastGw = resp.gws[until - 1];
   const bank = o.cost - i.cost;
   const shirt = shirtUrl(i.team_code, i.position);
-  // Only the current squad can be kept (planner.build holds it from the first GW)
-  const canKeep = resp.squad.includes(out);
+  // Only the current squad can be kept (planner.build holds it from the first
+  // GW), and a keep holds the squad, not a Free Hit's 15
+  const canKeep = resp.squad.includes(out) && !freeHit;
   return (
     <li className="rounded-lg border border-border bg-card px-1 py-1">
       <PlayerOpen id={into} className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-0.5">
@@ -85,8 +92,8 @@ function MoveRow({
             </div>
             {gain > 0 && (
               <div className={`text-[11px] ${TONE_CLASS.success.text}`}>
-                +{gain.toFixed(1)} pts {resp.gws[gwIndex] === lastGw ? "this GW" : `by GW${lastGw}`}
-                <ConfidenceTag gap={gain} gws={resp.gws.length - gwIndex} />
+                +{gain.toFixed(1)} pts {thisGwOnly ? "this GW" : `by GW${lastGw}`}
+                <ConfidenceTag gap={gain} gws={until - gwIndex} />
               </div>
             )}
           </div>
@@ -115,12 +122,15 @@ function MoveRow({
 
 /** Bank after each planned GW's moves. Costs are selling prices for the
  * current squad and buying prices otherwise, as the solver's budget sees them
- * (a player bought and sold within the plan is assumed to hold his price). */
+ * (a player bought and sold within the plan is assumed to hold his price).
+ * A Free Hit's bank lasts its week: the squad and bank return after it. */
 function runningBank(weeks: PlanWeek[], resp: Available): number[] {
   let bank = resp.bank;
   return weeks.map((w) => {
-    bank += w.out.reduce((s, p) => s + resp.players[p].cost, 0) - w.into.reduce((s, p) => s + resp.players[p].cost, 0);
-    return bank;
+    const after =
+      bank + w.out.reduce((s, p) => s + resp.players[p].cost, 0) - w.into.reduce((s, p) => s + resp.players[p].cost, 0);
+    if (w.chip !== "freehit") bank = after;
+    return after;
   });
 }
 
@@ -140,6 +150,8 @@ function WeekBlock({
   const wildcard = week.gw === planWildcard(resp);
   const chip = week.chip ? CHIP_LABEL[week.chip] : null;
   const captain = resp.players[week.captain];
+  const freeHit = week.chip === "freehit";
+  const nextGw = resp.gws[g + 1];
   return (
     <div>
       <div className="mb-1 flex items-baseline justify-between gap-2">
@@ -158,11 +170,21 @@ function WeekBlock({
       {week.into.length > 0 ? (
         <ul className="space-y-1.5">
           {week.into.map((p, k) => (
-            <MoveRow key={p} out={week.out[k]} into={p} resp={resp} gwIndex={g} constrain={constrain} />
+            <MoveRow
+              key={p}
+              out={week.out[k]}
+              into={p}
+              resp={resp}
+              gwIndex={g}
+              freeHit={freeHit}
+              constrain={constrain}
+            />
           ))}
         </ul>
       ) : (
-        <div className="text-sm text-muted-foreground">No transfer — roll it over</div>
+        <div className="text-sm text-muted-foreground">
+          {freeHit ? "No changes — your squad as it is" : "No transfer — roll it over"}
+        </div>
       )}
       <div className="mt-1 text-[11px] text-muted-foreground">
         Captain{" "}
@@ -178,11 +200,32 @@ function WeekBlock({
           </span>
         )}
       </div>
+      {freeHit && (
+        <div className="text-[11px] text-muted-foreground">
+          {nextGw
+            ? `Your squad returns for GW${nextGw}, with free transfers as before.`
+            : "Your squad returns the GW after."}
+        </div>
+      )}
     </div>
   );
 }
 
-const CHIP_LABEL: Record<PlanChip, string> = { bboost: "bench boost", "3xc": "triple captain" };
+const CHIP_LABEL: Record<PlanChip, string> = { bboost: "bench boost", "3xc": "triple captain", freehit: "free hit" };
+
+type WeekOption = "wildcard" | "free_hit" | "bench_boost" | "triple_captain";
+
+/** Sets one chip's week, clearing any other chip fixed to it: FPL allows one
+ * chip a GW (the backend would drop all but one) */
+function withChipWeek(options: PlanOptions, key: WeekOption, value: ChipChoice): PlanOptions {
+  const next = { ...options, [key]: value };
+  if (typeof value === "number") {
+    for (const k of ["wildcard", "free_hit", "bench_boost", "triple_captain"] as const) {
+      if (k !== key && next[k] === value) next[k] = null;
+    }
+  }
+  return next;
+}
 
 /** One option row: a label and a select at the right */
 function OptionSelect<T>({
@@ -274,7 +317,18 @@ function PlanControls({
             { label: "Not planned", value: null },
             ...wildcardGws.map((gw) => ({ label: `GW${gw}`, value: gw })),
           ]}
-          onChange={(wildcard) => setOptions({ ...options, wildcard })}
+          onChange={(wildcard) => setOptions(withChipWeek(options, "wildcard", wildcard))}
+        />
+      )}
+      {resp.free_hit_gws.length > 0 && (
+        <OptionSelect<number | null>
+          label="Free Hit"
+          value={options.free_hit}
+          options={[
+            { label: "Not planned", value: null },
+            ...resp.free_hit_gws.map((gw) => ({ label: `GW${gw}`, value: gw })),
+          ]}
+          onChange={(free_hit) => setOptions(withChipWeek(options, "free_hit", free_hit))}
         />
       )}
       {resp.bench_boost_gws.length > 0 && (
@@ -282,7 +336,7 @@ function PlanControls({
           label="Bench Boost"
           value={options.bench_boost}
           options={chipChoices(resp.bench_boost_gws)}
-          onChange={(bench_boost) => setOptions({ ...options, bench_boost })}
+          onChange={(bench_boost) => setOptions(withChipWeek(options, "bench_boost", bench_boost))}
         />
       )}
       {resp.bench_boost_gws.length > 0 && bbPeak && (
@@ -295,7 +349,7 @@ function PlanControls({
           label="Triple Captain"
           value={options.triple_captain}
           options={chipChoices(resp.triple_captain_gws, "Best double GW")}
-          onChange={(triple_captain) => setOptions({ ...options, triple_captain })}
+          onChange={(triple_captain) => setOptions(withChipWeek(options, "triple_captain", triple_captain))}
         />
       )}
       {resp.triple_captain_gws.length > 0 && tcHeld && (
