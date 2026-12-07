@@ -1,8 +1,8 @@
 # CI/dev tooling only — not installed on Render. Pinned so CI lints with the
 # same versions as local development; Dependabot bumps these like any other dep.
-ruff==0.17.4
+ruff==0.17.6
 pip-audit==2.10.1
 pytest==9.2.0
 # Solves planner.build models in tests/test_planner_solve.py (the browser runs
 # the same HiGHS as highs-js)
-highspy==1.16.0
+highspy==1.16.1
