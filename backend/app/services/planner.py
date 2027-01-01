@@ -47,6 +47,18 @@ class ChipPlay:
     required: bool = False
 
 
+@dataclass(frozen=True)
+class ActiveFreeHit:
+    """A Free Hit already played: the 15 picked for it, the bank left, and
+    its week's prices where they differ from the plan's: what selling each of
+    the 15 returns, and the full price to buy back anyone it sold. Its
+    transfers stay free until the deadline."""
+
+    squad: Sequence[int]
+    prices: Dict[int, int]
+    bank: int
+
+
 @dataclass
 class Model:
     """min obj·v subject to lo <= row·v <= hi, lb <= v <= ub, v integer."""
@@ -80,7 +92,7 @@ def build(
     bench_boost: Optional[ChipPlay] = None,
     triple_captain: Optional[ChipPlay] = None,
     free_hit: Optional[int] = None,
-    free_hit_squad: Iterable[int] = (),
+    active_free_hit: Optional[ActiveFreeHit] = None,
     bench_weight: float = 0.1,
 ) -> Model:
     """pool: candidate ids, including the current squad. pts[(id, gw)]:
@@ -98,11 +110,10 @@ def build(
     free_hit: a GW to play it in. That week's squad is any legal 15 within
     the budget, with no transfers counted, and the week after carries on
     from the squad before it, as FPL reverts it; free transfers keep their
-    count over it (planner.free_transfers). free_hit_squad: the 15 already
-    picked for an active Free Hit, held in its week (no budget row: their
-    prices may have moved since they were bought)."""
+    count over it (planner.free_transfers). active_free_hit: one already
+    played in that week, which then starts from the 15 picked for it, on
+    their own prices and bank, and changes only what still gains."""
     squad = set(squad)
-    free_hit_squad = list(free_hit_squad)
     P, G = len(pool), len(gws)
     idx = {p: i for i, p in enumerate(pool)}
     nb = P * G
@@ -167,7 +178,15 @@ def build(
     wg = gws.index(wildcard) if wildcard else None
     fg = gws.index(free_hit) if free_hit in gws else None
     for g in range(G):
-        if not (g == fg and free_hit_squad):
+        if g == fg and active_free_hit:
+            fh = active_free_hit
+            prices = {**cost, **fh.prices}
+            m.add(
+                {v(X, idx[p], g): prices[p] for p in pool},
+                0,
+                fh.bank + sum(prices[p] for p in fh.squad),
+            )
+        else:
             m.add({v(X, idx[p], g): cost[p] for p in pool}, 0, budget)
         for el_type, quota in SQUAD_QUOTA.items():
             m.add({v(X, idx[p], g): 1 for p in by_pos.get(el_type, [])}, quota, quota)
@@ -189,6 +208,11 @@ def build(
             i = idx[p]
             m.add({v(Y, i, g): 1, v(X, i, g): -1}, -INF, 0)
             m.add({v(C, i, g): 1, v(Y, i, g): -1}, -INF, 0)
+            if g == fg and active_free_hit:
+                # Changes to the 15 already picked, each at the churn penalty
+                init = 1 if p in active_free_hit.squad else 0
+                m.add({v(X, i, g): 1, v(IN, i, g): -1, v(OUT, i, g): 1}, init, init)
+                continue
             if g == fg:
                 # The Free Hit squad stands alone: no flow, no transfers
                 m.ub[v(IN, i, g)] = m.ub[v(OUT, i, g)] = 0
@@ -206,7 +230,7 @@ def build(
         m.add({**{v(IN, idx[p], g): 1 for p in pool}, T(g): -1}, 0, 0)
         m.add({F(g): 1, FT(g): -1}, -INF, 0)
         m.add({F(g): 1, T(g): -1}, -INF, 0)
-        m.add({H(g): 1, T(g): -1, F(g): 1}, -INF if g == wg else 0, INF)
+        m.add({H(g): 1, T(g): -1, F(g): 1}, -INF if g in (wg, fg) else 0, INF)
         if g == 0:
             m.add({FT(0): 1}, free_transfers, free_transfers)
         else:
@@ -218,9 +242,6 @@ def build(
 
     if fg is not None:
         m.ub[H(fg)] = m.ub[F(fg)] = 0
-        for p in free_hit_squad:
-            if p in idx:
-                m.lb[v(X, idx[p], fg)] = 1
     if wg is not None:
         m.ub[H(wg)] = m.ub[F(wg)] = 0
     if max_now is not None:
@@ -277,12 +298,14 @@ def read_plan(
     *,
     wildcard: Optional[int] = None,
     free_hit: Optional[int] = None,
+    active_free_hit: Optional[ActiveFreeHit] = None,
 ) -> List[dict]:
     """A solution ({variable name: value}) as one dict per GW: squad, xi
     (all 15 under a Bench Boost), captain, hits, out, into, chip
     ("bboost"/"3xc"/"freehit"/None), points (XI + captain, the captain
     again under a Triple Captain, before hits). A Free Hit week's out/into
-    are against the squad before it, which the week after carries on from."""
+    are against the squad before it, which the week after carries on from, or
+    against the 15 already picked when it's active."""
 
     def on(block: str, p: int, g: int) -> bool:
         return values.get(f"{block}_{p}_{g}", 0) > 0.5
@@ -290,6 +313,7 @@ def read_plan(
     plan, prev = [], list(squad)
     for g, gw in enumerate(gws):
         sq = [p for p in pool if on("x", p, g)]
+        before = active_free_hit.squad if active_free_hit and gw == free_hit else prev
         xi = [p for p in pool if on("y", p, g)]
         cap = next(p for p in pool if on("c", p, g))
         hits = 0 if gw in (wildcard, free_hit) else round(values.get(f"h_{g}", 0))
@@ -315,8 +339,8 @@ def read_plan(
                 xi=xi,
                 captain=cap,
                 hits=hits,
-                out=sorted((p for p in prev if p not in sq), key=lambda p: pos[p]),
-                into=sorted((p for p in sq if p not in prev), key=lambda p: pos[p]),
+                out=sorted((p for p in before if p not in sq), key=lambda p: pos[p]),
+                into=sorted((p for p in sq if p not in before), key=lambda p: pos[p]),
                 chip=chip,
                 points=sum(pts[(p, gw)] for p in xi) + captain_x * pts[(cap, gw)],
             )

@@ -10,6 +10,7 @@ from app.services.planner import (
     MAX_PER_CLUB,
     SQUAD_QUOTA,
     XI_RANGE,
+    ActiveFreeHit,
     build,
     read_plan,
     to_lp,
@@ -65,11 +66,12 @@ def _plan(candidates, *, free_transfers=1, cost=None, team=None, budget=None, **
         GWS,
         wildcard=kw.get("wildcard"),
         free_hit=kw.get("free_hit"),
+        active_free_hit=kw.get("active_free_hit"),
     )
-    pinned = set(kw.get("free_hit_squad", ()))
+    active = kw.get("active_free_hit")
     for w in weeks:
         _assert_legal(w, pos, team, cost, budget, bench_boost=w["chip"] == "bboost")
-        if not (w["chip"] == "freehit" and pinned):
+        if not (w["chip"] == "freehit" and active):
             assert sum(cost[p] for p in w["squad"]) <= budget
     return weeks
 
@@ -148,16 +150,62 @@ def test_free_hit_week_banks_no_free_transfer():
     assert len(after_fh[2]["into"]) == 1
 
 
-def test_free_hit_squad_is_held_in_its_week():
-    # An active Free Hit: the 15 already picked, even if worse than another
+def _active(picked, bank=0):
+    return ActiveFreeHit(picked, {p: PRICE for p in picked}, bank)
+
+
+def test_active_free_hit_lists_only_the_moves_still_to_make():
+    # 102 is already in for 8; 101 would still gain on him
     picked = [p for p in SQUAD if p != 8] + [102]
     weeks = _plan(
         {101: (3, [20, 0, 0]), 102: (3, [0, 0, 0])},
         free_hit=10,
-        free_hit_squad=picked,
+        active_free_hit=_active(picked),
     )
+    assert weeks[0]["into"] == [101] and weeks[0]["out"] == [102]
+    assert weeks[0]["hits"] == 0
+    # The squad from before the chip comes back, not the Free Hit's
+    assert sorted(weeks[1]["squad"]) == SQUAD and weeks[1]["into"] == []
+
+
+def test_active_free_hit_with_nothing_better_has_no_moves():
+    picked = [p for p in SQUAD if p != 8] + [101]
+    weeks = _plan({101: (3, [20, 0, 0])}, free_hit=10, active_free_hit=_active(picked))
     assert sorted(weeks[0]["squad"]) == sorted(picked)
-    assert sorted(weeks[1]["squad"]) == SQUAD
+    assert weeks[0]["into"] == weeks[0]["out"] == []
+
+
+@pytest.mark.parametrize("bank, affordable", [(4, False), (5, True)])
+def test_active_free_hit_spends_its_own_bank(bank, affordable):
+    # The old squad's budget could pay for him either way
+    weeks = _plan(
+        {101: (3, [20, 0, 0])},
+        cost={101: PRICE + 5},
+        budget=PRICE * 15 + 100,
+        free_hit=10,
+        active_free_hit=_active(SQUAD, bank),
+    )
+    assert (101 in weeks[0]["squad"]) is affordable
+
+
+def test_active_free_hit_buys_back_at_full_price():
+    # 8 was sold for the Free Hit and costs more than the plan's other weeks
+    # value him at
+    picked = [p for p in SQUAD if p != 8] + [102]
+    worth_it = {8: (3, [20, 2, 2]), 102: (3, [0, 0, 0])}
+    prices = {**{p: PRICE for p in picked}, 8: PRICE + 3}
+    for bank, affordable in ((2, False), (3, True)):
+        active = ActiveFreeHit(picked, prices, bank)
+        weeks = _plan(worth_it, free_hit=10, active_free_hit=active)
+        assert (8 in weeks[0]["squad"]) is affordable
+
+
+def test_active_free_hit_keeps_the_free_transfer_count():
+    ups = {101: (3, [20, 3.5, 3.5]), 102: (3, [20, 3.5, 3.5])}
+    weeks = _plan(ups, free_hit=10, active_free_hit=_active(SQUAD))
+    # Two free moves this week, still one free transfer the next
+    assert sorted(weeks[0]["into"]) == [101, 102]
+    assert len(weeks[1]["into"]) == 1 and weeks[1]["hits"] == 0
 
 
 def test_kept_player_can_sit_out_the_free_hit():

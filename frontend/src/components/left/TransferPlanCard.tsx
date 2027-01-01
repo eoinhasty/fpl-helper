@@ -75,7 +75,8 @@ function MoveRow({
   const gain = sum(i.pts) - sum(o.pts);
   const thisGwOnly = until === gwIndex + 1;
   const lastGw = resp.gws[until - 1];
-  const bank = o.cost - i.cost;
+  const price = (p: number) => (freeHit && resp.active_free_hit?.prices[p]) || resp.players[p].cost;
+  const bank = price(out) - price(into);
   const shirt = shirtUrl(i.team_code, i.position);
   // Only the current squad can be kept (planner.build holds it from the first
   // GW), and a keep holds the squad, not a Free Hit's 15
@@ -87,7 +88,10 @@ function MoveRow({
           {shirt && <img src={shirt} alt="" className="h-6 w-6 shrink-0 object-contain" />}
           <div className="min-w-0">
             <div className="truncate text-sm font-medium text-foreground">{i.name}</div>
-            <div className="truncate text-[11px] text-muted-foreground" title={`Sell ${o.name} (${fmtPrice(o.cost)})`}>
+            <div
+              className="truncate text-[11px] text-muted-foreground"
+              title={`Sell ${o.name} (${fmtPrice(price(out))})`}
+            >
               {i.team} · for {o.name}
             </div>
             {gain > 0 && (
@@ -100,7 +104,7 @@ function MoveRow({
         </div>
         <div className="shrink-0 space-y-0.5 text-right text-xs text-muted-foreground">
           <div className="font-semibold text-foreground">{i.pts[gwIndex].toFixed(1)} pts</div>
-          <div>{fmtPrice(i.cost)}</div>
+          <div>{fmtPrice(price(into))}</div>
           <div className={bank > 0 ? TONE_CLASS.success.text : undefined}>{fmtBank(bank)}</div>
         </div>
       </PlayerOpen>
@@ -123,12 +127,14 @@ function MoveRow({
 /** Bank after each planned GW's moves. Costs are selling prices for the
  * current squad and buying prices otherwise, as the solver's budget sees them
  * (a player bought and sold within the plan is assumed to hold his price).
- * A Free Hit's bank lasts its week: the squad and bank return after it. */
+ * A Free Hit's bank lasts its week: the squad and bank return after it. An
+ * active one's starts from its own bank and prices. */
 function runningBank(weeks: PlanWeek[], resp: Available): number[] {
   let bank = resp.bank;
   return weeks.map((w) => {
-    const after =
-      bank + w.out.reduce((s, p) => s + resp.players[p].cost, 0) - w.into.reduce((s, p) => s + resp.players[p].cost, 0);
+    const active = w.chip === "freehit" ? resp.active_free_hit : null;
+    const cost = (ps: number[]) => ps.reduce((s, p) => s + (active?.prices[p] ?? resp.players[p].cost), 0);
+    const after = (active?.bank ?? bank) + cost(w.out) - cost(w.into);
     if (w.chip !== "freehit") bank = after;
     return after;
   });
@@ -151,6 +157,7 @@ function WeekBlock({
   const chip = week.chip ? CHIP_LABEL[week.chip] : null;
   const captain = resp.players[week.captain];
   const freeHit = week.chip === "freehit";
+  const activeFreeHit = freeHit && resp.active_free_hit != null;
   const nextGw = resp.gws[g + 1];
   return (
     <div>
@@ -167,6 +174,11 @@ function WeekBlock({
           <span className="font-semibold text-foreground">{week.points.toFixed(1)} pts</span>
         </div>
       </div>
+      {activeFreeHit && week.into.length > 0 && (
+        <div className="mb-1 text-[11px] text-muted-foreground">
+          Changes you could still make to your Free Hit squad:
+        </div>
+      )}
       {week.into.length > 0 ? (
         <ul className="space-y-1.5">
           {week.into.map((p, k) => (
@@ -183,7 +195,11 @@ function WeekBlock({
         </ul>
       ) : (
         <div className="text-sm text-muted-foreground">
-          {freeHit ? "No changes — your squad as it is" : "No transfer — roll it over"}
+          {activeFreeHit
+            ? "Free Hit played — no moves left to make"
+            : freeHit
+              ? "No changes — your squad as it is"
+              : "No transfer — roll it over"}
         </div>
       )}
       <div className="mt-1 text-[11px] text-muted-foreground">

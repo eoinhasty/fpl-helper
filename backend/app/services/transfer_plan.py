@@ -4,6 +4,7 @@ squad, bank, free transfers and chip windows from FPL, fed into planner.py's
 MILP and shipped as LP text for the browser to solve."""
 
 from __future__ import annotations
+from dataclasses import asdict
 from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from app.services.planner import (
     HIT_COST,
     MAX_FT,
     SQUAD_QUOTA,
+    ActiveFreeHit,
     bench_boost_gain,
     free_transfers,
     sell_price,
@@ -94,8 +96,7 @@ async def build_transfer_plan(
     unlimited = False
     # The chip played for the next deadline, known only from my_team
     active_chip: Optional[str] = None
-    # The 15 picked for an active Free Hit
-    free_hit_squad: List[int] = []
+    active_free_hit: Optional[ActiveFreeHit] = None
     reading: Optional[Tuple[str, float]] = None
     if token:
         try:
@@ -119,7 +120,17 @@ async def build_transfer_plan(
             # my_team shows the Free Hit squad, with its bank and transfer
             # count; the plan goes on from the squad it reverts to, which
             # the public picks below still show until the deadline
-            free_hit_squad = [p["element"] for p in my_team_data.get("picks", [])]
+            fh_sell = {
+                p["element"]: p.get("selling_price") or els[p["element"]]["now_cost"]
+                for p in my_team_data.get("picks", [])
+                if p["element"] in els
+            }
+            if len(fh_sell) == 15:
+                active_free_hit = ActiveFreeHit(
+                    list(fh_sell),
+                    fh_sell,
+                    (my_team_data.get("transfers") or {}).get("bank", 0),
+                )
         elif token:
             picks_list = my_team_data.get("picks", [])
             transfers = my_team_data.get("transfers") or {}
@@ -178,6 +189,11 @@ async def build_transfer_plan(
         # plan needs the one the week after inherits: what was held before
         # an active wildcard, and 1 for GW2 pre-season (no history yet)
         ft = free_transfers(history.get("current", []), history.get("chips", []))
+    if active_free_hit:
+        # Players the Free Hit sold cost their full price to buy back
+        active_free_hit.prices.update(
+            (el, els[el]["now_cost"]) for el in squad if el not in active_free_hit.squad
+        )
     if active_chip:
         played.append((active_chip, gws[0]))
 
@@ -225,8 +241,6 @@ async def build_transfer_plan(
     fh_play, free_hit_gws, free_hit_choice = chip("freehit", free_hit, [wildcard])
     # Fixed (a chosen or active week), so its one window is that week
     fh_gw = fh_play.windows[0][0] if fh_play else None
-    if len(set(free_hit_squad) & set(els)) != 15:
-        free_hit_squad = []
     bb_play, bench_boost_gws, bench_boost = chip(
         "bboost", bench_boost, [wildcard, fh_gw]
     )
@@ -237,6 +251,7 @@ async def build_transfer_plan(
     if isinstance(bench_boost, int) and triple_captain == bench_boost:
         tc_play, triple_captain = None, None
     keep = sorted(set(keep) & set(squad))
+    free_hit_squad = active_free_hit.squad if active_free_hit else []
     exclude = sorted(set(exclude) - set(squad) - set(free_hit_squad))
 
     candidates = [
@@ -279,7 +294,7 @@ async def build_transfer_plan(
         bench_boost=bb_play,
         triple_captain=tc_play,
         free_hit=fh_gw,
-        free_hit_squad=free_hit_squad,
+        active_free_hit=active_free_hit,
     )
 
     teams = {t["id"]: t for t in boot["teams"]}
@@ -311,12 +326,15 @@ async def build_transfer_plan(
         "triple_captain_gws": triple_captain_gws,
         "free_hit_gws": free_hit_gws,
         # The chip played for the next GW (logged in only): the model plays
-        # it in gws[0], a Free Hit around the 15 already picked
+        # it in gws[0], a Free Hit from the 15 already picked
         "active_chip": (
             active_chip if active_chip in ("bboost", "3xc", "freehit") else None
         ),
         # The GW the model plans as a Free Hit: chosen, or active
         "free_hit_gw": fh_gw,
+        # What an active Free Hit's remaining moves start from (ids, that
+        # week's prices by id, bank); null unless one is active
+        "active_free_hit": asdict(active_free_hit) if active_free_hit else None,
         # The wildcard chosen from wildcard_gws (the model also plans
         # gws[0] as one when transfers are unlimited)
         "options": {

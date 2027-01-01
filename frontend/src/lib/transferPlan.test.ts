@@ -89,6 +89,22 @@ describe("decodePlan with a Free Hit", () => {
     expect(plan.weeks[2]).toMatchObject({ into: [8], out: [101] });
   });
 
+  it("measures an active Free Hit's moves from the 15 already picked", () => {
+    const active = { squad: FH_SQUAD, prices: {}, bank: 0 };
+    const resp = response({ free_hit_gw: 10, active_chip: "freehit", active_free_hit: active });
+    const done = decodePlan(values([FH_SQUAD, SQUAD, SQUAD]), resp, "Optimal");
+    // 101 is already in, and the old squad still comes back without a transfer
+    expect(done.weeks.map((w) => [w.into, w.out])).toEqual([
+      [[], []],
+      [[], []],
+      [[], []],
+    ]);
+    const left = decodePlan(values([SQUAD, SQUAD, SQUAD]), resp, "Optimal");
+    expect(left.weeks[0]).toMatchObject({ into: [8], out: [101] });
+    // The chip is still credited over the squad it replaced, here the same one
+    expect(chipGain(left.weeks[0], 0, resp)).toBe(0);
+  });
+
   it("credits the Free Hit with the week's points over the squad it replaced", () => {
     const resp = response({ free_hit_gw: 11 });
     const fh = decodePlan(values([SQUAD, FH_SQUAD, SQUAD]), resp, "Optimal").weeks[1];

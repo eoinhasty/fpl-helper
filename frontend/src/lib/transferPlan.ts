@@ -76,10 +76,12 @@ export type TransferPlanResponse =
       bench_boost_gws: number[];
       triple_captain_gws: number[];
       free_hit_gws: number[];
-      /** A chip played for the next GW (logged in only): planned in gws[0], a Free Hit around the 15 already picked */
+      /** A chip played for the next GW (logged in only): planned in gws[0], a Free Hit from the 15 already picked */
       active_chip: PlanChip | null;
       /** The GW planned as a Free Hit: the chosen one, or gws[0] when active */
       free_hit_gw: number | null;
+      /** What an active Free Hit's remaining moves start from (that week's prices by id, where they differ from cost); absent from older backends */
+      active_free_hit?: { squad: number[]; prices: Record<string, number>; bank: number } | null;
       /** The options as applied: invalid ones (a sold player kept, a closed wildcard week) are dropped */
       options: PlanOptions;
       squad: number[];
@@ -101,7 +103,8 @@ export type PlanWeek = {
   /** Optional, as plans stored before chips have none */
   chip?: PlanChip | null;
   /** Sold and bought vs the previous GW's squad, by position; a Free Hit's
-   * are undone the next GW, which starts from the squad before it */
+   * are undone the next GW, which starts from the squad before it. An active
+   * Free Hit's are the moves still to make to the 15 already picked */
   out: number[];
   into: number[];
   /** XI + captain (twice under a Triple Captain), before hits */
@@ -148,6 +151,7 @@ export function decodePlan(values: Record<string, number>, resp: Available, stat
     if (squad.length !== 15 || xi.length !== (chip === "bboost" ? 15 : 11) || captain == null) {
       throw new Error(`Incomplete plan for GW${gw}`);
     }
+    const before = (freeHit && resp.active_free_hit?.squad) || prev;
     const pts = (p: number) => resp.players[p].pts[g] ?? 0;
     const hits = freeHit || gw === planWildcard(resp) ? 0 : Math.round(values[`h_${g}`] ?? 0);
     const week: PlanWeek = {
@@ -157,8 +161,8 @@ export function decodePlan(values: Record<string, number>, resp: Available, stat
       captain,
       hits,
       chip,
-      out: prev.filter((p) => !squad.includes(p)).sort(byPos),
-      into: squad.filter((p) => !prev.includes(p)).sort(byPos),
+      out: before.filter((p) => !squad.includes(p)).sort(byPos),
+      into: squad.filter((p) => !before.includes(p)).sort(byPos),
       points: xi.reduce((s, p) => s + pts(p), 0) + (chip === "3xc" ? 2 : 1) * pts(captain),
     };
     if (!freeHit) prev = squad;
@@ -202,7 +206,8 @@ export function chipGain(week: PlanWeek, g: number, resp: Available): number {
   if (week.chip === "3xc") return resp.players[week.captain].pts[g] ?? 0;
   if (week.chip === "bboost") return benchBoostGain(week.squad, g, resp);
   if (week.chip !== "freehit") return 0;
-  const before = squadBefore(week);
+  // An active one is in gws[0], so it stood in for the current squad
+  const before = resp.active_free_hit ? resp.squad : squadBefore(week);
   const captain = Math.max(...before.map((p) => resp.players[p].pts[g] ?? 0));
   return week.points - bestXiPoints(before, g, resp) - captain;
 }
